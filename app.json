@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "personal-link-in-bio",
-    "slug": "personal-link-in-bio",
+    "slug": "fullstacklab7",
     "version": "1.0.0",
     "assetBundlePatterns": [
       "**/*"
@@ -9,14 +9,11 @@
     "ios": {
       "supportsTabletMode": true
     },
-    "android": {
-      "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+    "extra": {
+      "eas": {
+        "projectId": "4ac1e4bd-42a4-401e-9b73-5f379e97ac91"
       }
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "owner": "prinnasits-organization"
   }
 }
