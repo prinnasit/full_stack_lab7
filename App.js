@@ -1,69 +1,181 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, View, Image, Pressable, Alert } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, TextInput, Button, FlatList, StyleSheet } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import axios from 'axios';
 
-export default function App() {
-  // TODO: สร้าง State สำหรับเก็บข้อมูลสีขอบรูป
-  const [borderColor, setBorderColor] = useState('#000000');
+export default function SyncApp() {
+  const [task, setTask] = useState('');
+  const [items, setItems] = useState([]);
+  const [isConnected, setIsConnected] = useState(true);
 
-  // TODO: 1. สร้าง Logic สำหรับสีเรนดอม
-  const handlePress = (platform) => {
-    // TODO: Logic สำหรับสีเรนดอม ใช้ Math.random()
-    const randomColor = '#' + Math.floor(Math.random() * 16777215).toString(16);
-    setBorderColor(randomColor);
+  // TODO: 1. ติดตั้งความเชื่อมต่อ NetInfo
+  useEffect(() => {
+    const unsubscribe = NetInfo.addEventListener(state => {
+      console.log('Connection state:', state.isConnected);
+      setIsConnected(state.isConnected);
+      if (state.isConnected) {
+        // TODO: เมื่อเชื่อมต่ออินเทอร์เน็ต ให้เรียก syncQueue()
+        console.log('✅ Connected! Starting auto-sync...');
+        syncQueue();
+      }
+    });
+    
+    // Initialize network state
+    NetInfo.fetch().then(state => {
+      setIsConnected(state.isConnected);
+    });
 
-    // TODO: 2. ปุ่ม State และปุ่มให้ Update color ตามที่กำหนด
-    // TODO: 3. ส่ง Alert alert() แสดง Platform ท่ีกด
-    Alert.alert(
-      platform,
-      `You pressed ${platform}!`,
-      [
-        { text: 'OK', onPress: () => console.log('Alert closed') }
-      ]
-    );
+    return () => unsubscribe();
+  }, [items]); // Add items dependency so syncQueue has latest state
+
+  // TODO: 2. โหลด Task ที่เก็บไว้ใน AsyncStorage เมื่อแอปเริ่มต้น
+  useEffect(() => {
+    loadTasks();
+  }, []);
+
+  const loadTasks = async () => {
+    try {
+      const storedTasks = await AsyncStorage.getItem('tasks');
+      if (storedTasks) {
+        const parsedTasks = JSON.parse(storedTasks);
+        setItems(parsedTasks);
+        console.log('Loaded tasks:', parsedTasks);
+      }
+    } catch (error) {
+      console.error('Error loading tasks:', error);
+    }
+  };
+
+  const addTask = async () => {
+    if (!task.trim()) return;
+
+    // TODO: 2. สร้าง State และ AsyncStorage (Queue) พร้อม Unique ID
+    const newItem = {
+      id: Date.now().toString(),
+      title: task,
+      status: 'pending'
+    };
+
+    const updatedItems = [...items, newItem];
+    setItems(updatedItems);
+    setTask('');
+
+    // Save to AsyncStorage
+    try {
+      await AsyncStorage.setItem('tasks', JSON.stringify(updatedItems));
+      console.log('Task added:', newItem);
+    } catch (error) {
+      console.error('Error saving task:', error);
+    }
+  };
+
+  const syncQueue = async () => {
+    // TODO: 3. ส่วนการค้นหา 'pending' ทั้งหมดจาก AsyncStorage
+    // TODO: 4. หลุดส่ง POST request ไปที่ https://jsonplaceholder.typicode.com/posts
+    // TODO: 5. สำหรับสำเร็จ ให้เปลี่ยนเป็น 'synced' ใน AsyncStorage และ State
+
+    // Load latest tasks from AsyncStorage
+    const storedTasks = await AsyncStorage.getItem('tasks');
+    if (!storedTasks) {
+      console.log('No tasks in storage');
+      return;
+    }
+
+    const allTasks = JSON.parse(storedTasks);
+    const pendingTasks = allTasks.filter(item => item.status === 'pending');
+    
+    if (pendingTasks.length === 0) {
+      console.log('No pending tasks to sync');
+      return;
+    }
+
+    console.log('🔄 Starting sync of', pendingTasks.length, 'pending tasks');
+
+    let syncedCount = 0;
+    const updatedTasks = [...allTasks];
+
+    for (const pendingTask of pendingTasks) {
+      try {
+        // POST request to server
+        const response = await axios.post(
+          'https://jsonplaceholder.typicode.com/posts',
+          {
+            title: pendingTask.title,
+            body: pendingTask.id,
+            userId: 1
+          },
+          { timeout: 5000 }
+        );
+
+        if (response.status === 201) {
+          console.log('✅ Task synced successfully:', pendingTask.title);
+          
+          // Update task status to 'synced' (duplicate prevention)
+          const taskIndex = updatedTasks.findIndex(item => item.id === pendingTask.id);
+          if (taskIndex !== -1 && updatedTasks[taskIndex].status === 'pending') {
+            updatedTasks[taskIndex] = { ...updatedTasks[taskIndex], status: 'synced' };
+            syncedCount++;
+          }
+        }
+      } catch (error) {
+        console.error('❌ Error syncing task:', pendingTask.title, error.message);
+        // Keep status as 'pending' until successful sync
+      }
+    }
+
+    // Update state and storage with all synced tasks
+    if (syncedCount > 0) {
+      setItems(updatedTasks);
+      await AsyncStorage.setItem('tasks', JSON.stringify(updatedTasks));
+      console.log(`✅ Successfully synced ${syncedCount} tasks!`);
+    }
   };
 
   return (
-    <View style={[styles.container]}>
-      {/* Profile Section */}
-      <View style={styles.profileContainer}>
-        {/* TODO: ทำให้โปรแกรมแสดงรูป */}
-        <Image
-          source={{
-            uri: 'https://via.placeholder.com/150'
-          }}
-          style={[styles.profileImage, { borderColor: borderColor }]}
-        />
-        {/* TODO: ทำให้โปรแกรมแสดงชื่อ */}
-        <Text style={styles.nameText}>ชื่อนามสกุลของชั้น</Text>
+    <View style={styles.container}>
+      {/* TODO: 1. สิ่งประกาศ (Status Banner) */}
+      <View
+        style={[
+          styles.statusBanner,
+          { backgroundColor: isConnected ? 'green' : 'red' }
+        ]}
+      >
+        <Text style={styles.statusText}>
+          {isConnected ? '🟢 Online' : '🔴 Offline'}
+        </Text>
       </View>
 
-      {/* Interaction Section */}
-      <View style={styles.interactionView}>
-        {/* Buttons Section */}
-        <View style={styles.buttonContainer}>
-          {/* TODO: สร้าง 3 ปุ่ม Pressable */}
-          <Pressable
-            style={styles.button}
-            onPress={() => handlePress('GitHub')}
-          >
-            <Text style={styles.buttonText}>GitHub</Text>
-          </Pressable>
+      {/* Input Section */}
+      <TextInput
+        style={styles.input}
+        value={task}
+        onChangeText={setTask}
+        placeholder="What needs to be done?"
+        placeholderTextColor="#999"
+      />
+      <Button title="Add Task" onPress={addTask} color="#007AFF" />
 
-          <Pressable
-            style={styles.button}
-            onPress={() => handlePress('Facebook')}
-          >
-            <Text style={styles.buttonText}>Facebook</Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.button}
-            onPress={() => handlePress('LinkedIn')}
-          >
-            <Text style={styles.buttonText}>LinkedIn</Text>
-          </Pressable>
-        </View>
-      </View>
+      {/* Task List */}
+      <FlatList
+        data={items}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <View style={styles.item}>
+            <Text style={styles.itemText}>{item.title}</Text>
+            <Text
+              style={
+                item.status === 'synced' ? styles.synced : styles.pending
+              }
+            >
+              {item.status === 'synced' ? '✅ Synced' : '🔄 Pending'}
+            </Text>
+          </View>
+        )}
+        ListEmptyComponent={
+          <Text style={styles.emptyText}>No tasks yet. Add one to get started!</Text>
+        }
+      />
     </View>
   );
 }
@@ -71,47 +183,58 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    padding: 20,
     backgroundColor: '#f5f5f5',
-    // TODO: จัดตำแหน่งใหญ่ๆของแอพพ
-    justifyContent: 'center',
+  },
+  statusBanner: {
+    padding: 15,
+    borderRadius: 8,
     alignItems: 'center',
+    marginBottom: 20,
   },
-  profileContainer: {
-    alignItems: 'center',
-    marginBottom: 30,
-  },
-  profileImage: {
-    width: 150,
-    height: 150,
-    borderRadius: 75,
-    borderWidth: 5,
-    // TODO: ทำให้โปรแกรมแสดงสีเรนดอม
-    marginBottom: 10,
-  },
-  nameText: {
-    fontSize: 24,
+  statusText: {
+    color: 'white',
     fontWeight: 'bold',
-    marginTop: 10,
+    fontSize: 16,
   },
-  interactionView: {
-    width: '100%',
+  input: {
+    borderWidth: 1,
+    borderColor: '#ddd',
+    padding: 12,
+    marginBottom: 10,
+    borderRadius: 8,
+    backgroundColor: 'white',
+    fontSize: 16,
   },
-  buttonContainer: {
-    width: '80%',
-    alignSelf: 'center',
+  item: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    padding: 15,
+    backgroundColor: 'white',
+    marginVertical: 5,
+    borderRadius: 8,
+    elevation: 2,
   },
-  button: {
-    backgroundColor: '#007AFF',
-    borderRadius: 10,
-    marginVertical: 10,
-    alignItems: 'center',
-    paddingVertical: 10,
-    width: '100%',
+  itemText: {
+    fontSize: 16,
+    flex: 1,
+    color: '#333',
   },
-  buttonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
+  synced: {
+    color: 'green',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+  pending: {
+    color: 'orange',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+  emptyText: {
+    textAlign: 'center',
+    color: '#999',
+    marginTop: 20,
+    fontSize: 16,
   },
 });
