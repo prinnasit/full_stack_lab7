@@ -7,7 +7,7 @@
       "**/*"
     ],
     "ios": {
-      "supportsTabletMode": true
+      "supportsTablet": true
     },
     "extra": {
       "eas": {
