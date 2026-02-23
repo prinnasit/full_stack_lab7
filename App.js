@@ -1,193 +1,279 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Button } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 
-const Stack = createNativeStackNavigator();
+const WEATHER_API_KEY = 'YOUR_KEY';
+const CACHE_KEY = '@lab74_dashboard_cache';
 
-function HomeScreen({ navigation, route }) {
-  const [books, setBooks] = useState([]);
-  const [loading, setLoading] = useState(true);
+const StatusIndicator = ({ isOnline }) => (
+  <View style={styles.statusContainer}>
+    <View style={[styles.statusDot, isOnline ? styles.onlineDot : styles.offlineDot]} />
+    <Text style={styles.statusText}>{isOnline ? 'Online' : 'Offline'}</Text>
+  </View>
+);
 
-  const fetchBooks = async () => {
+export default function Dashboard() {
+  const [crypto, setCrypto] = useState(null);
+  const [weather, setWeather] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [errorStatus, setErrorStatus] = useState({ crypto: false, weather: false });
+  const [cachedData, setCachedData] = useState({ crypto: false, weather: false });
+
+  const apiClient = useMemo(() => {
+    const client = axios.create({ timeout: 5000 });
+
+    client.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        const normalizedError = {
+          message: error?.message || 'Request failed',
+          status: error?.response?.status,
+          isNetworkError: !error?.response,
+        };
+        return Promise.reject(normalizedError);
+      }
+    );
+
+    return client;
+  }, []);
+
+  const saveCache = async (nextCrypto, nextWeather) => {
+    const cachePayload = {
+      crypto: nextCrypto,
+      weather: nextWeather,
+      savedAt: new Date().toISOString(),
+    };
+    await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cachePayload));
+  };
+
+  const loadFromCache = async () => {
+    const raw = await AsyncStorage.getItem(CACHE_KEY);
+    if (!raw) {
+      return null;
+    }
+
     try {
-      const response = await axios.get('https://openlibrary.org/search.json?q=javascript&limit=10');
-      const mappedBooks = response.data.docs.map((item, index) => ({
-        key: item.key || `book-${index}`,
-        title: item.title || 'Untitled',
-        isFav: false,
-      }));
-      setBooks(mappedBooks);
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchData = async () => {
+    setLoading(true);
+    setErrorStatus({ crypto: false, weather: false });
+    setCachedData({ crypto: false, weather: false });
+
+    const cryptoUrl = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd';
+    const weatherUrl = 'https://api.open-meteo.com/v1/forecast?latitude=13.7563&longitude=100.5018&current_weather=true';
+
+    try {
+      const [cryptoResult, weatherResult] = await Promise.allSettled([
+        apiClient.get(cryptoUrl),
+        apiClient.get(weatherUrl),
+      ]);
+
+      let nextCrypto = crypto;
+      let nextWeather = weather;
+      let cryptoNetworkError = false;
+      let weatherNetworkError = false;
+      let cryptoApiError = false;
+      let weatherApiError = false;
+      let cryptoCached = false;
+      let weatherCached = false;
+
+      // Check crypto result
+      if (cryptoResult.status === 'fulfilled') {
+        nextCrypto = cryptoResult.value.data?.bitcoin?.usd;
+        setCrypto(nextCrypto ?? null);
+      } else {
+        // Distinguish between network error and API error
+        const error = cryptoResult.reason;
+        if (error?.isNetworkError) {
+          cryptoNetworkError = true;
+        } else {
+          cryptoApiError = true;
+          setCrypto(null); // Clear data for API errors
+        }
+      }
+
+      // Check weather result
+      if (weatherResult.status === 'fulfilled') {
+        const temp = weatherResult.value.data?.current_weather?.temperature;
+        nextWeather = typeof temp === 'number' ? `${temp.toFixed(1)}°C` : null;
+        setWeather(nextWeather);
+      } else {
+        // Distinguish between network error and API error
+        const error = weatherResult.reason;
+        if (error?.isNetworkError) {
+          weatherNetworkError = true;
+        } else {
+          weatherApiError = true;
+          setWeather(null); // Clear data for API errors
+        }
+      }
+
+      // Load cache only for network errors (no internet), not for API errors
+      const cached = await loadFromCache();
+      
+      if (cryptoNetworkError && cached?.crypto !== null) {
+        setCrypto(cached.crypto);
+        cryptoCached = true;
+      }
+      
+      if (weatherNetworkError && cached?.weather !== null) {
+        setWeather(cached.weather);
+        weatherCached = true;
+      }
+
+      // Determine if we're offline (both have network errors)
+      setIsOffline(cryptoNetworkError && weatherNetworkError);
+
+      // Save successful data to cache
+      if (!cryptoApiError && !cryptoNetworkError) {
+        await saveCache(nextCrypto ?? null, nextWeather ?? null);
+      } else if (!weatherApiError && !weatherNetworkError) {
+        await saveCache(nextCrypto ?? null, nextWeather ?? null);
+      }
+
+      // Set error status (show "Service Unavailable" only for API errors or network errors without cache)
+      setErrorStatus({ 
+        crypto: cryptoApiError || (cryptoNetworkError && !cryptoCached), 
+        weather: weatherApiError || (weatherNetworkError && !weatherCached) 
+      });
+      
+      setCachedData({ crypto: cryptoCached, weather: weatherCached });
     } catch (error) {
       console.error(error);
+
+      // Global error handler - treat as network error and load cache
+      const cached = await loadFromCache();
+      if (cached) {
+        setCrypto(cached.crypto ?? null);
+        setWeather(cached.weather ?? null);
+        setCachedData({ crypto: cached.crypto !== null, weather: cached.weather !== null });
+        setIsOffline(true);
+      }
+      setErrorStatus({ crypto: !cached?.crypto, weather: !cached?.weather });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchBooks();
+    fetchData();
   }, []);
 
-  useEffect(() => {
-    const favId = route.params?.favId;
-    if (!favId || loading) {
-      return;
-    }
-
-    setBooks((prevBooks) => {
-      let changed = false;
-
-      const updatedBooks = prevBooks.map((book) => {
-        if (book.key === favId && !book.isFav) {
-          changed = true;
-          return { ...book, isFav: true };
-        }
-        return book;
-      });
-
-      return changed ? updatedBooks : prevBooks;
-    });
-
-    navigation.setParams({ favId: undefined });
-  }, [route.params?.favId, loading, navigation]);
-
   return (
     <View style={styles.container}>
-      {loading ? (
-        <ActivityIndicator size="large" />
-      ) : (
-        <FlatList
-          data={books}
-          keyExtractor={(item) => item.key}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <Pressable
-              style={styles.bookItem}
-              onPress={() => navigation.navigate('Details', { book: item })}
-            >
-              <Text style={styles.title}>{item.title} {item.isFav ? '❤️' : ''}</Text>
-            </Pressable>
-          )}
-        />
-      )}
+      <StatusIndicator isOnline={!isOffline} />
+
+      {loading && <ActivityIndicator size="large" color="#0000ff" style={styles.loader} />}
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardTitle}>Bitcoin Price</Text>
+          {cachedData.crypto && <Text style={styles.cachedLabel}>Cached Data</Text>}
+        </View>
+        {errorStatus.crypto ? (
+          <Text style={styles.errorText}>Service Unavailable</Text>
+        ) : (
+          <Text style={styles.valueText}>{crypto !== null ? `$${crypto}` : '--'}</Text>
+        )}
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardTitle}>Bangkok Weather</Text>
+          {cachedData.weather && <Text style={styles.cachedLabel}>Cached Data</Text>}
+        </View>
+        {errorStatus.weather ? (
+          <Text style={styles.errorText}>Service Unavailable</Text>
+        ) : (
+          <Text style={styles.valueText}>{weather || '--'}</Text>
+        )}
+      </View>
+
+      <Button title="Sync Data" onPress={fetchData} />
     </View>
-  );
-}
-
-function DetailsScreen({ route, navigation }) {
-  const { book } = route.params;
-  const [description, setDescription] = useState('Loading...');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchDescription = async () => {
-      const workId = book.key.split('/').pop();
-
-      try {
-        const response = await axios.get(`https://openlibrary.org/works/${workId}.json`);
-        const bookDescription = response.data.description;
-
-        if (typeof bookDescription === 'string') {
-          setDescription(bookDescription);
-        } else if (bookDescription?.value) {
-          setDescription(bookDescription.value);
-        } else {
-          setDescription('No description available.');
-        }
-      } catch (error) {
-        console.error(error);
-        setDescription('Unable to load description.');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchDescription();
-  }, [book.key]);
-
-  return (
-    <View style={styles.container}>
-      <Text style={styles.detailTitle}>{book.title}</Text>
-      {loading ? (
-        <ActivityIndicator size="small" style={styles.loader} />
-      ) : (
-        <Text style={styles.description}>{description}</Text>
-      )}
-
-      <Pressable
-        style={styles.favButton}
-        onPress={() =>
-          navigation.navigate({
-            name: 'Home',
-            params: { favId: book.key },
-            merge: true,
-          })
-        }
-      >
-        <Text style={styles.buttonText}>Mark as Favorite ❤️</Text>
-      </Pressable>
-    </View>
-  );
-}
-
-export default function App() {
-  return (
-    <NavigationContainer>
-      <Stack.Navigator>
-        <Stack.Screen name="Home" component={HomeScreen} />
-        <Stack.Screen name="Details" component={DetailsScreen} />
-      </Stack.Navigator>
-    </NavigationContainer>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
-    padding: 16,
-  },
-  title: {
-    color: '#222',
-    fontSize: 20,
-    fontWeight: '600',
-  },
-  listContent: {
-    paddingBottom: 16,
-  },
-  bookItem: {
-    backgroundColor: '#f3f4f6',
-    borderRadius: 10,
-    padding: 14,
-    marginVertical: 10,
-  },
-  detailTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginBottom: 14,
-    color: '#111',
-  },
-  description: {
-    fontSize: 16,
-    lineHeight: 24,
-    color: '#333',
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: '#f6f7fb',
   },
   loader: {
-    marginVertical: 8,
+    marginBottom: 18,
   },
-  favButton: {
-    marginTop: 20,
-    backgroundColor: '#111827',
-    borderRadius: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+  statusContainer: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    marginBottom: 14,
+    alignSelf: 'center',
+    elevation: 1,
   },
-  buttonText: {
-    color: '#fff',
-    fontSize: 16,
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 8,
+  },
+  onlineDot: {
+    backgroundColor: '#10b981',
+  },
+  offlineDot: {
+    backgroundColor: '#ef4444',
+  },
+  statusText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  card: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 14,
+    elevation: 2,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  cachedLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#f59e0b',
+    backgroundColor: '#fef3c7',
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+  },
+  valueText: {
+    fontSize: 20,
+    color: '#1f2937',
+  },
+  errorText: {
+    fontSize: 18,
+    color: '#dc2626',
     fontWeight: '600',
   },
 });
