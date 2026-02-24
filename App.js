@@ -132,6 +132,16 @@ export default function SyncApp() {
     }
   };
 
+  const clearAllTasks = async () => {
+    try {
+      await .removeItem('tasks');
+      setItems([]);
+      console.log('🗑️ All tasks deleted');
+    } catch (error) {
+      console.error('Error clearing tasks:', error);
+    }
+  };
+
   return (
     <View style={styles.container}>
       {/* TODO: 1. สิ่งประกาศ (Status Banner) */}
@@ -155,6 +165,10 @@ export default function SyncApp() {
         placeholderTextColor="#999"
       />
       <Button title="Add Task" onPress={addTask} color="#007AFF" />
+      
+      <View style={styles.buttonRow}>
+        <Button title="Clear All" onPress={clearAllTasks} color="#dc2626" />
+      </View>
 
       {/* Task List */}
       <FlatList
@@ -205,6 +219,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: 'white',
     fontSize: 16,
+  },
+  buttonRow: {
+    marginBottom: 15,
   },
   item: {
     flexDirection: 'row',
